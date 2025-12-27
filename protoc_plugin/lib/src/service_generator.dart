@@ -84,7 +84,7 @@ class ServiceGenerator {
     mg.checkResolved();
     if (depth == 0) _deps[mg.dottedName] = mg;
     _transitiveDeps[mg.dottedName] = mg;
-    for (final field in mg._fieldList) {
+    for (final field in mg.fieldList) {
       if (field.baseType.isGroup || field.baseType.isMessage) {
         _addDepsRecursively(
           field.baseType.generator as MessageGenerator,
@@ -132,14 +132,12 @@ class ServiceGenerator {
       return generator.classname;
     }
 
-    return '${generator.importPrefix(context: fileGen)}.${generator.classname}';
+    return '${fileGen.importPrefix(generator)}.${generator.classname}';
   }
 
   List<MethodDescriptorProto> get _methodDescriptors => _descriptor.method;
 
   String _methodName(String name) => lowerCaseFirstLetter(name);
-
-  String get _parentClass => _generatedService;
 
   void _generateStub(IndentingWriter out, MethodDescriptorProto m) {
     final methodName = _methodName(m.name);
@@ -210,7 +208,7 @@ class ServiceGenerator {
   void generate(IndentingWriter out) {
     out.addBlock(
       'abstract class $classname extends '
-          '$_parentClass {',
+          '$_generatedService {',
       '}',
       () {
         _generateStubs(out);

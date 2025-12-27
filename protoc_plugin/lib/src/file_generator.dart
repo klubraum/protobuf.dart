@@ -18,99 +18,10 @@ const String _protobufImportUrl = 'package:protobuf/protobuf.dart';
 const String _typedDataImportPrefix = r'$typed_data';
 const String _typedDataImportUrl = 'dart:typed_data';
 
-enum ProtoSyntax { proto2, proto3 }
-
 /// Generates the Dart output files for one .proto input file.
 ///
 /// Outputs include .pb.dart, pbenum.dart, and .pbjson.dart.
 class FileGenerator extends ProtobufContainer {
-  /// Reads and the declared mixins in the file, keyed by name.
-  ///
-  /// Performs some basic validation on declared mixins, e.g. whether names
-  /// are valid dart identifiers and whether there are cycles in the `parent`
-  /// hierarchy.
-  /// Does not check for existence of import files or classes.
-  static Map<String, PbMixin> _getDeclaredMixins(FileDescriptorProto desc) {
-    String mixinError(String error) =>
-        'Option "mixins" in ${desc.name}: $error';
-
-    if (!desc.hasOptions() ||
-        !desc.options.hasExtension(Dart_options.imports)) {
-      return <String, PbMixin>{};
-    }
-    final dartMixins = <String, DartMixin>{};
-    final importedMixins =
-        desc.options.getExtension(Dart_options.imports) as Imports;
-    for (final mixin in importedMixins.mixins) {
-      if (dartMixins.containsKey(mixin.name)) {
-        throw mixinError('Duplicate mixin name: "${mixin.name}"');
-      }
-      if (!mixin.name.startsWith(_dartIdentifier)) {
-        throw mixinError(
-          '"${mixin.name}" is not a valid dart class identifier',
-        );
-      }
-      if (mixin.hasParent() && !mixin.parent.startsWith(_dartIdentifier)) {
-        throw mixinError(
-          'Mixin parent "${mixin.parent}" of "${mixin.name}" is '
-          'not a valid dart class identifier',
-        );
-      }
-      dartMixins[mixin.name] = mixin;
-    }
-
-    // Detect cycles and unknown parents.
-    for (final mixin in dartMixins.values) {
-      if (!mixin.hasParent()) continue;
-      var currentMixin = mixin;
-      final parentChain = <String>[];
-      while (currentMixin.hasParent()) {
-        final parentName = currentMixin.parent;
-
-        final declaredMixin = dartMixins.containsKey(parentName);
-        final internalMixin = !declaredMixin && findMixin(parentName) != null;
-
-        if (internalMixin) break; // No further validation of parent chain.
-
-        if (!declaredMixin) {
-          throw mixinError(
-            'Unknown mixin parent "${mixin.parent}" of '
-            '"${currentMixin.name}"',
-          );
-        }
-
-        if (parentChain.contains(parentName)) {
-          final cycle = '${parentChain.join('->')}->$parentName';
-          throw mixinError('Cycle in parent chain: $cycle');
-        }
-        parentChain.add(parentName);
-        currentMixin = dartMixins[parentName]!;
-      }
-    }
-
-    // Turn DartMixins into PbMixins.
-    final pbMixins = <String, PbMixin>{};
-    PbMixin? resolveMixin(String name) {
-      if (pbMixins.containsKey(name)) return pbMixins[name];
-      if (dartMixins.containsKey(name)) {
-        final dartMixin = dartMixins[name]!;
-        final pbMixin = PbMixin(
-          dartMixin.name,
-          importFrom: dartMixin.importFrom,
-          parent: resolveMixin(dartMixin.parent),
-        );
-        pbMixins[name] = pbMixin;
-        return pbMixin;
-      }
-      return findMixin(name);
-    }
-
-    for (final mixin in dartMixins.values) {
-      resolveMixin(mixin.name);
-    }
-    return pbMixins;
-  }
-
   final FileDescriptorProto descriptor;
   final GenerationOptions options;
 
@@ -126,28 +37,51 @@ class FileGenerator extends ProtobufContainer {
 
   /// Used to avoid collisions after names have been mangled to match the Dart
   /// style.
-  final Set<String> usedTopLevelNames =
-      <String>{}..addAll(forbiddenTopLevelNames);
+  final Set<String> usedTopLevelNames = <String>{...forbiddenTopLevelNames};
 
   /// Used to avoid collisions in the service file after names have been mangled
   /// to match the dart style.
-  final Set<String> usedTopLevelServiceNames =
-      <String>{}..addAll(forbiddenTopLevelNames);
+  final Set<String> usedTopLevelServiceNames = <String>{
+    ...forbiddenTopLevelNames,
+  };
 
-  final Set<String> usedExtensionNames =
-      <String>{}..addAll(forbiddenExtensionNames);
+  final Set<String> usedExtensionNames = <String>{...forbiddenExtensionNames};
 
   /// Whether cross-references have been resolved.
   bool _linked = false;
 
-  final ProtoSyntax syntax;
+  final Edition edition;
 
-  FileGenerator(this.descriptor, this.options)
-    : protoFileUri = Uri.file(descriptor.name),
-      syntax =
-          descriptor.syntax == 'proto3'
-              ? ProtoSyntax.proto3
-              : ProtoSyntax.proto2 {
+  @override
+  final FeatureSet features;
+
+  /// Maps imports in the current file to their import prefixes.
+  /// E.g. in `import 'x/y/z.pb.dart' as $1` this maps `x/y/z.pb.dart` to `$1`.
+  final Map<String, String> _importPrefixes = {};
+
+  /// Get the import prefix of `container` in the current file generator.
+  ///
+  /// Note that just calling this does not import the `container` in the current
+  /// file. This just assigns an prefix to the container in the current file
+  /// generator.
+  String importPrefix(ProtobufContainer container) {
+    final protoFilePath = container.fileGen!.protoFileUri.toString();
+    return _importPrefixes.putIfAbsent(
+      protoFilePath,
+      () => '\$${_importPrefixes.length}',
+    );
+  }
+
+  FileGenerator(
+    FeatureSetDefaults editionDefaults,
+    this.descriptor,
+    this.options,
+  ) : protoFileUri = Uri.file(descriptor.name),
+      edition = _getEdition(descriptor),
+      features = resolveFeatures(
+        _getEditionDefaults(editionDefaults, _getEdition(descriptor)),
+        descriptor.options.features,
+      ) {
     if (protoFileUri.isAbsolute) {
       // protoc should never generate an import with an absolute path.
       throw 'FAILURE: Import with absolute path is not supported';
@@ -777,10 +711,7 @@ class FileGenerator extends ProtobufContainer {
     // evaluate to true not just for the main .pb.dart file based off the proto
     // file, but also for the .pbserver.dart, .pbgrpc.dart files.
     if (ext == '.pb.dart' || protoFileUri != target.protoFileUri) {
-      importWriter.addImport(
-        import,
-        prefix: target.importPrefix(context: fileGen),
-      );
+      importWriter.addImport(import, prefix: fileGen.importPrefix(target));
     } else {
       importWriter.addImport(import);
     }
@@ -826,6 +757,134 @@ class ConditionalConstDefinition {
   }
 }
 
+Edition _getEdition(FileDescriptorProto file) {
+  if (file.edition != Edition.EDITION_UNKNOWN) {
+    return file.edition;
+  }
+  if (file.syntax == 'proto3') {
+    return Edition.EDITION_PROTO3;
+  }
+  return Edition.EDITION_PROTO2;
+}
+
+FeatureSet resolveFeatures(FeatureSet parent, FeatureSet child) {
+  final result = parent.deepCopy();
+  result.mergeFromMessage(child);
+  return result;
+}
+
+FeatureSet _getEditionDefaults(
+  FeatureSetDefaults editionDefaults,
+  Edition edition,
+) {
+  if (edition.value < editionDefaults.minimumEdition.value) {
+    throw ArgumentError(
+      'Edition $edition is earlier than the minimum supported edition ${editionDefaults.minimumEdition}!',
+    );
+  }
+  if (edition.value > editionDefaults.maximumEdition.value) {
+    throw ArgumentError(
+      'Edition $edition is later than the maximum supported edition ${editionDefaults.maximumEdition}!',
+    );
+  }
+  FeatureSetDefaults_FeatureSetEditionDefault? found;
+  for (final d in editionDefaults.defaults) {
+    if (d.edition.value > edition.value) {
+      break;
+    }
+    found = d;
+  }
+  if (found == null) {
+    throw ArgumentError('No default found for edition $edition!');
+  }
+  final defaults = found.fixedFeatures.deepCopy();
+  defaults.mergeFromMessage(found.overridableFeatures);
+  return defaults;
+}
+
+/// Reads and the declared mixins in the file, keyed by name.
+///
+/// Performs some basic validation on declared mixins, e.g. whether names
+/// are valid dart identifiers and whether there are cycles in the `parent`
+/// hierarchy.
+/// Does not check for existence of import files or classes.
+Map<String, PbMixin> _getDeclaredMixins(FileDescriptorProto desc) {
+  String mixinError(String error) => 'Option "mixins" in ${desc.name}: $error';
+
+  if (!desc.hasOptions() || !desc.options.hasExtension(Dart_options.imports)) {
+    return <String, PbMixin>{};
+  }
+  final dartMixins = <String, DartMixin>{};
+  final importedMixins =
+      desc.options.getExtension(Dart_options.imports) as Imports;
+  for (final mixin in importedMixins.mixins) {
+    if (dartMixins.containsKey(mixin.name)) {
+      throw mixinError('Duplicate mixin name: "${mixin.name}"');
+    }
+    if (!mixin.name.startsWith(_dartIdentifier)) {
+      throw mixinError('"${mixin.name}" is not a valid dart class identifier');
+    }
+    if (mixin.hasParent() && !mixin.parent.startsWith(_dartIdentifier)) {
+      throw mixinError(
+        'Mixin parent "${mixin.parent}" of "${mixin.name}" is '
+        'not a valid dart class identifier',
+      );
+    }
+    dartMixins[mixin.name] = mixin;
+  }
+
+  // Detect cycles and unknown parents.
+  for (final mixin in dartMixins.values) {
+    if (!mixin.hasParent()) continue;
+    var currentMixin = mixin;
+    final parentChain = <String>[];
+    while (currentMixin.hasParent()) {
+      final parentName = currentMixin.parent;
+
+      final declaredMixin = dartMixins.containsKey(parentName);
+      final internalMixin = !declaredMixin && findMixin(parentName) != null;
+
+      if (internalMixin) break; // No further validation of parent chain.
+
+      if (!declaredMixin) {
+        throw mixinError(
+          'Unknown mixin parent "${mixin.parent}" of '
+          '"${currentMixin.name}"',
+        );
+      }
+
+      if (parentChain.contains(parentName)) {
+        final cycle = '${parentChain.join('->')}->$parentName';
+        throw mixinError('Cycle in parent chain: $cycle');
+      }
+      parentChain.add(parentName);
+      currentMixin = dartMixins[parentName]!;
+    }
+  }
+
+  // Turn DartMixins into PbMixins.
+  final pbMixins = <String, PbMixin>{};
+  PbMixin? resolveMixin(String name) {
+    if (pbMixins.containsKey(name)) return pbMixins[name];
+    if (dartMixins.containsKey(name)) {
+      final dartMixin = dartMixins[name]!;
+      final pbMixin = PbMixin(
+        dartMixin.name,
+        importFrom: dartMixin.importFrom,
+        parent: resolveMixin(dartMixin.parent),
+      );
+      pbMixins[name] = pbMixin;
+      return pbMixin;
+    }
+    return findMixin(name);
+  }
+
+  for (final mixin in dartMixins.values) {
+    resolveMixin(mixin.name);
+  }
+  return pbMixins;
+}
+
 const _fileIgnores = {
   'annotate_overrides',
   'camel_case_types',
@@ -835,4 +894,5 @@ const _fileIgnores = {
   'deprecated_member_use_from_same_package',
   'library_prefixes',
   'non_constant_identifier_names',
+  'prefer_relative_imports',
 };

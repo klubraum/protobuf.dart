@@ -8,11 +8,15 @@ part of 'internal.dart';
 class UnknownFieldSet {
   static final UnknownFieldSet emptyUnknownFieldSet =
       UnknownFieldSet().._markReadOnly();
-  final Map<int, UnknownFieldSetField> _fields = <int, UnknownFieldSetField>{};
 
-  UnknownFieldSet();
+  final Map<int, UnknownFieldSetField> _fields;
 
-  UnknownFieldSet._clone(UnknownFieldSet unknownFieldSet) {
+  UnknownFieldSet() : _fields = <int, UnknownFieldSetField>{};
+
+  UnknownFieldSet._(this._fields);
+
+  UnknownFieldSet._clone(UnknownFieldSet unknownFieldSet)
+    : _fields = <int, UnknownFieldSetField>{} {
     mergeFromUnknownFieldSet(unknownFieldSet);
   }
 
@@ -176,6 +180,70 @@ class UnknownFieldSet {
     return stringBuffer.toString();
   }
 
+  void writeTextFormat(StringSink out, int indentLevel) {
+    for (final tag in sorted(_fields.keys)) {
+      final field = _fields[tag]!;
+      _writeUnknownFieldSetField(out, tag, field, indentLevel);
+    }
+  }
+
+  void _writeUnknownFieldSetField(
+    StringSink out,
+    int tag,
+    UnknownFieldSetField field,
+    int indentLevel,
+  ) {
+    void writeIndent(StringSink out, int indentLevel) {
+      for (var i = 0; i < indentLevel; i++) {
+        out.writeCharCode(32);
+        out.writeCharCode(32);
+      }
+    }
+
+    for (final value in field.varints) {
+      writeIndent(out, indentLevel);
+      out.write('$tag: ');
+      final bi = value.toInt64();
+      out.write(bi.toStringUnsigned());
+      out.write('\n');
+    }
+    for (final value in field.fixed32s) {
+      writeIndent(out, indentLevel);
+      out.write(
+        '$tag: 0x${value.toUnsigned(32).toRadixString(16).padLeft(8, '0')}\n',
+      );
+    }
+    for (final value in field.fixed64s) {
+      writeIndent(out, indentLevel);
+      out.write('$tag: ');
+      out.write('0x${value.toRadixStringUnsigned(16).padLeft(16, '0')}\n');
+    }
+    for (final value in field.lengthDelimited) {
+      writeIndent(out, indentLevel);
+      out.write('$tag: ');
+      try {
+        final ufs =
+            UnknownFieldSet()
+              ..mergeFromCodedBufferReader(CodedBufferReader(value));
+        out.write('{\n');
+        ufs.writeTextFormat(out, indentLevel + 1);
+        writeIndent(out, indentLevel);
+        out.write('}\n');
+      } on InvalidProtocolBufferException {
+        out.write('"');
+        escapeBytes(value, out);
+        out.write('"\n');
+      }
+    }
+    for (final value in field.groups) {
+      writeIndent(out, indentLevel);
+      out.write('$tag {\n');
+      value.writeTextFormat(out, indentLevel + 1);
+      writeIndent(out, indentLevel);
+      out.write('}\n');
+    }
+  }
+
   void writeToCodedBufferWriter(CodedBufferWriter output) {
     for (final entry in _fields.entries) {
       entry.value.writeTo(entry.key, output);
@@ -195,6 +263,16 @@ class UnknownFieldSet {
       _throwFrozenMessageModificationError('UnknownFieldSet', methodName);
     }
   }
+
+  UnknownFieldSet _deepCopy() {
+    Map<int, UnknownFieldSetField> newFields = {};
+    for (final entry in _fields.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      newFields[key] = value._deepCopy();
+    }
+    return UnknownFieldSet._(newFields);
+  }
 }
 
 /// An unknown field in a [UnknownFieldSet].
@@ -210,6 +288,21 @@ class UnknownFieldSetField {
   List<int> get fixed32s => _fixed32s;
   List<Int64> get fixed64s => _fixed64s;
   List<UnknownFieldSet> get groups => _groups;
+
+  UnknownFieldSetField()
+    : _lengthDelimited = <List<int>>[],
+      _varints = <Int64>[],
+      _fixed32s = <int>[],
+      _fixed64s = <Int64>[],
+      _groups = <UnknownFieldSet>[];
+
+  UnknownFieldSetField._(
+    this._lengthDelimited,
+    this._varints,
+    this._fixed32s,
+    this._fixed64s,
+    this._groups,
+  );
 
   bool _isReadOnly = false;
 
@@ -308,5 +401,25 @@ class UnknownFieldSetField {
 
   void addVarint(Int64 value) {
     varints.add(value);
+  }
+
+  UnknownFieldSetField _deepCopy() {
+    final newLengthDelimited = List<List<int>>.from(_lengthDelimited);
+    final newVarints = List<Int64>.from(_varints);
+    final newFixed32s = List<int>.from(_fixed32s);
+    final newFixed64s = List<Int64>.from(_fixed64s);
+
+    final newGroups = <UnknownFieldSet>[];
+    for (final group in _groups) {
+      newGroups.add(group._deepCopy());
+    }
+
+    return UnknownFieldSetField._(
+      newLengthDelimited,
+      newVarints,
+      newFixed32s,
+      newFixed64s,
+      newGroups,
+    );
   }
 }

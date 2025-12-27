@@ -1,3 +1,35 @@
+## 25.0.0
+
+Note: this version requires protobuf 5.2.0.
+
+* Handle importing [well-known protos][wkts]. ([#1081])
+
+[wkts]: https://protobuf.dev/reference/protobuf/google.protobuf
+[#1081]: https://github.com/google/protobuf.dart/pull/1081
+
+## 24.0.0
+
+* **Breaking:** Don't generate `createRepeated` methods.
+
+  These methods are not too useful as there isn't much you can do with a
+  `PbList` that you can't do with a `List`.
+
+  To migrate, replace `MyMessage.createRepeated()` with `<MyMessage>[]`.
+
+## 23.0.0
+
+Note: this version requires protobuf 5.0.0.
+
+* Support protobuf editions. ([#1052])
+* Update generated code for protobuf 5.0.0.
+* Update generated `clone` members to take advantage of faster `deepCopy`
+  implementation in protobuf 5.0.0. ([#742])
+* Code size improvements for enum fields. ([#1047])
+
+[#742]: https://github.com/google/protobuf.dart/pull/742
+[#1047]: https://github.com/google/protobuf.dart/pull/1047
+[#1052]: https://github.com/google/protobuf.dart/pull/1052
+
 ## 22.5.0
 
 * Generated files are now formatted using the Dart formatter. The code is
@@ -42,30 +74,30 @@
 
   We now parse and generate code cooresponding to the proto options
   `google.api.default_host` and `google.api.oauth_scopes`:
-  
+
   ```proto
   service Firestore {
     option (google.api.default_host) = "firestore.googleapis.com";
     option (google.api.oauth_scopes) =
         "https://www.googleapis.com/auth/cloud-platform,"
         "https://www.googleapis.com/auth/datastore";
-  
+
     ...
   ```
-  
+
   Will generate as:
-  
+
   ```dart
   class FirestoreClient extends $grpc.Client {
     /// The hostname for this service.
     static const $core.String defaultHost = 'firestore.googleapis.com';
-  
+
     /// OAuth scopes needed for the client.
     static const $core.List<$core.String> oauthScopes = [
       'https://www.googleapis.com/auth/cloud-platform',
       'https://www.googleapis.com/auth/datastore',
     ];
-  
+
     ...
   ```
 * Minimum SDK dependency bumped from 3.3.0 to 3.6.0. ([#1001])

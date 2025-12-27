@@ -4,6 +4,7 @@
 
 import 'package:protobuf/protobuf.dart';
 import 'package:test/test.dart';
+import 'package:fixnum/fixnum.dart';
 
 import 'gen/duplicate_names_import.pb.dart';
 import 'gen/enums.pb.dart';
@@ -267,16 +268,27 @@ void main() {
       }
     }
 
-    final List<int> data64 = makeRecursiveMessage(64).writeToBuffer();
-    final List<int> data65 = makeRecursiveMessage(65).writeToBuffer();
+    // Message with exactly `DEFAULT_RECURSION_LIMIT` levels of nesting.
+    final List<int> dataShallow =
+        makeRecursiveMessage(
+          CodedBufferReader.DEFAULT_RECURSION_LIMIT,
+        ).writeToBuffer();
+    // Message with more than `DEFAULT_RECURSION_LIMIT` levels of nesting.
+    final List<int> dataDeep =
+        makeRecursiveMessage(
+          CodedBufferReader.DEFAULT_RECURSION_LIMIT + 1,
+        ).writeToBuffer();
 
-    assertMessageDepth(TestRecursiveMessage.fromBuffer(data64), 64);
+    assertMessageDepth(
+      TestRecursiveMessage.fromBuffer(dataShallow),
+      CodedBufferReader.DEFAULT_RECURSION_LIMIT,
+    );
 
     expect(() {
-      TestRecursiveMessage.fromBuffer(data65);
+      TestRecursiveMessage.fromBuffer(dataDeep);
     }, throwsInvalidProtocolBufferException);
 
-    final input = CodedBufferReader(data64, recursionLimit: 8);
+    final input = CodedBufferReader(dataShallow, recursionLimit: 8);
     expect(() {
       // Uncomfortable alternative to below...
       TestRecursiveMessage().mergeFromCodedBufferReader(input);
@@ -303,6 +315,7 @@ void main() {
       TestAllTypes_NestedEnum.FOO,
       TestAllTypes_NestedEnum.BAR,
       TestAllTypes_NestedEnum.BAZ,
+      TestAllTypes_NestedEnum.NEG,
     ]);
     expect(TestAllTypes_NestedEnum.FOO.value, 1);
     expect(TestAllTypes_NestedEnum.BAR.value, 2);
@@ -794,18 +807,41 @@ void main() {
   test('deepCopy', () {
     final value1 = getAllSet();
     final value2 = value1.deepCopy();
-    assertAllFieldsSet(value2);
-    expect(value2, isNot(same(value1)));
-    expect(
-      value2.optionalForeignMessage,
-      isNot(same(value1.optionalForeignMessage)),
-    );
+    testCopy(value1, value2);
+  });
+
+  test('clone', () {
+    final value1 = getAllSet();
+    // ignore: deprecated_member_use_from_same_package
+    final value2 = value1.clone();
+    testCopy(value1, value2);
   });
 
   test('deepCopy extensions', () {
     final value1 = TestAllExtensions();
     setAllExtensions(value1);
     final value2 = value1.deepCopy();
+    assertAllExtensionsSet(value2);
+  });
+
+  test('clone extensions', () {
+    final value1 = TestAllExtensions();
+    setAllExtensions(value1);
+    // ignore: deprecated_member_use_from_same_package
+    final value2 = value1.clone();
+    assertAllExtensionsSet(value2);
+  });
+
+  test('mergeFromMessage', () {
+    final value1 = getAllSet();
+    final value2 = TestAllTypes()..mergeFromMessage(value1);
+    testCopy(value1, value2);
+  });
+
+  test('mergeFromMessage extensions', () {
+    final value1 = TestAllExtensions();
+    setAllExtensions(value1);
+    final value2 = TestAllExtensions()..mergeFromMessage(value1);
     assertAllExtensionsSet(value2);
   });
 
@@ -831,4 +867,163 @@ void main() {
     expect(decoded.sparseEnums, SparseEnum.values);
     expect(decoded.sparseOutOfOrderEnums, SparseEnumOutOfOrder.values);
   });
+}
+
+/// Shared test function to test `clone` and `deepCopy`.
+///
+/// `value2` should be the clone of `value1`, either with `clone` or `deepCopy`.
+void testCopy(TestAllTypes value1, TestAllTypes value2) {
+  assertAllFieldsSet(value2);
+  expect(value2, isNot(same(value1)));
+
+  // Check that updates to value2 does not update value1.
+  value2.optionalInt32 += 1;
+  value2.optionalInt64 += 1;
+  value2.optionalUint32 += 1;
+  value2.optionalUint64 += 1;
+  value2.optionalSint32 += 1;
+  value2.optionalSint64 += 1;
+  value2.optionalFixed32 += 1;
+  value2.optionalFixed64 += 1;
+  value2.optionalSfixed32 += 1;
+  value2.optionalSfixed64 += 1;
+  value2.optionalFloat += 1;
+  value2.optionalDouble += 1;
+  value2.optionalBool = !value2.optionalBool;
+  value2.optionalString = "hi 1";
+
+  // Don't test `bytes` fields: the semantics here depends on the field value:
+  // - If the value is `Uint8List` or a non-growable list, this will throw.
+  // - Otherwise it will update both messages as the library assumes `bytes`
+  //   fields are immutable and can be shared.
+  // value2.optionalBytes.add(123);
+
+  value2.optionalgroup.a += 1;
+  value2.optionalNestedMessage.bb += 1;
+  value2.optionalImportMessage.d += 1;
+  value2.optionalNestedEnum = TestAllTypes_NestedEnum.BAR;
+  value2.optionalForeignEnum = ForeignEnum.FOREIGN_BAR;
+  value2.optionalImportEnum = ImportEnum.IMPORT_BAR;
+  value2.optionalStringPiece = "hi 2";
+  value2.optionalCord = "hi 3";
+  modifyRepeatedFields(value2);
+
+  assertAllFieldsSet(value1);
+}
+
+/// Same as `testCopy`, but tests extension fields.
+///
+/// `value2` should be the clone of `value1`, either with `clone` or `deepCopy`.
+void testCopyExtensions(TestAllExtensions value1, TestAllExtensions value2) {
+  assertAllExtensionsSet(value2);
+  expect(value2, isNot(same(value1)));
+
+  value2.setExtension(
+    Unittest.optionalInt32Extension,
+    value2.getExtension(Unittest.optionalInt32Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalInt64Extension,
+    value2.getExtension(Unittest.optionalInt64Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalUint32Extension,
+    value2.getExtension(Unittest.optionalUint32Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalUint64Extension,
+    value2.getExtension(Unittest.optionalUint64Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalSint32Extension,
+    value2.getExtension(Unittest.optionalSint32Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalSint64Extension,
+    value2.getExtension(Unittest.optionalSint64Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalFixed32Extension,
+    value2.getExtension(Unittest.optionalFixed32Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalFixed64Extension,
+    value2.getExtension(Unittest.optionalFixed64Extension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalFloatExtension,
+    value2.getExtension(Unittest.optionalFloatExtension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalDoubleExtension,
+    value2.getExtension(Unittest.optionalDoubleExtension) + 1,
+  );
+  value2.setExtension(
+    Unittest.optionalBoolExtension,
+    !value2.getExtension(Unittest.optionalBoolExtension),
+  );
+  value2.setExtension(Unittest.optionalStringExtension, "hi 1");
+
+  // Same as `testCopy`, don't test `bytes` fields.
+  // value2.getExtension(Unittest.optionalBytesExtension).add(987);
+
+  value2.getExtension(Unittest.optionalgroupExtension).a += 1;
+  value2.getExtension(Unittest.optionalNestedMessageExtension).bb += 1;
+  value2.getExtension(Unittest.optionalForeignMessageExtension).c += 1;
+  value2.getExtension(Unittest.optionalImportMessageExtension).d += 1;
+  value2.setExtension(
+    Unittest.optionalNestedEnumExtension,
+    TestAllTypes_NestedEnum.BAR,
+  );
+  value2.setExtension(
+    Unittest.optionalForeignEnumExtension,
+    ForeignEnum.FOREIGN_BAR,
+  );
+  value2.setExtension(
+    Unittest.optionalImportEnumExtension,
+    ImportEnum.IMPORT_BAR,
+  );
+  value2.setExtension(Unittest.optionalStringPieceExtension, "hi 2");
+  value2.setExtension(Unittest.optionalCordExtension, "hi 3");
+
+  value2.getExtension(Unittest.repeatedInt32Extension).add(123);
+  value2.getExtension(Unittest.repeatedInt64Extension).add(Int64(123));
+  value2.getExtension(Unittest.repeatedUint32Extension).add(123);
+  value2.getExtension(Unittest.repeatedUint64Extension).add(Int64(123));
+  value2.getExtension(Unittest.repeatedSint32Extension).add(123);
+  value2.getExtension(Unittest.repeatedSint64Extension).add(Int64(123));
+  value2.getExtension(Unittest.repeatedFixed32Extension).add(123);
+  value2.getExtension(Unittest.repeatedFixed64Extension).add(Int64(123));
+  value2.getExtension(Unittest.repeatedSfixed32Extension).add(123);
+  value2.getExtension(Unittest.repeatedSfixed64Extension).add(Int64(123));
+  value2.getExtension(Unittest.repeatedFloatExtension).add(123);
+  value2.getExtension(Unittest.repeatedDoubleExtension).add(123);
+  value2.getExtension(Unittest.repeatedDoubleExtension).add(true);
+  value2.getExtension(Unittest.repeatedStringExtension).add("hi 4");
+  value2.getExtension(Unittest.repeatedBytesExtension).add(<int>[1, 2, 3]);
+  value2
+      .getExtension(Unittest.repeatedgroupExtension)
+      .add(RepeatedGroup_extension());
+  value2
+      .getExtension(Unittest.repeatedNestedMessageExtension)
+      .add(TestAllTypes_NestedMessage());
+  value2
+      .getExtension(Unittest.repeatedForeignMessageExtension)
+      .add(ForeignMessage());
+  value2
+      .getExtension(Unittest.repeatedImportMessageExtension)
+      .add(ImportMessage());
+  value2
+      .getExtension(Unittest.repeatedNestedEnumExtension)
+      .add(TestAllTypes_NestedEnum.BAR);
+  value2
+      .getExtension(Unittest.repeatedForeignEnumExtension)
+      .add(ForeignEnum.FOREIGN_BAR);
+  value2
+      .getExtension(Unittest.repeatedImportEnumExtension)
+      .add(ImportEnum.IMPORT_BAR);
+  value2.getExtension(Unittest.repeatedStringPieceExtension).add("hi 5");
+  value2.getExtension(Unittest.repeatedCordExtension).add("hi 6");
+
+  assertAllExtensionsSet(value1);
 }

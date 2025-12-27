@@ -17,5 +17,6 @@ export 'src/protobuf/internal.dart'
         FieldSetInternalExtension,
         GeneratedMessageInternalExtension,
         MapFieldInfoInternalExtension,
-        mapKeyFieldNumber,
-        mapValueFieldNumber;
+        checkNotNull,
+        mergeFromProto3JsonAny,
+        writeToProto3JsonAny;

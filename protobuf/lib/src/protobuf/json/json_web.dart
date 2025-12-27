@@ -10,20 +10,21 @@ import 'package:fixnum/fixnum.dart' show Int64;
 
 import '../consts.dart';
 import '../internal.dart';
+import '../pb_map.dart';
 import '../utils.dart';
 
 @JS('JSON')
 extension type _JSON._(JSObject _) implements JSObject {
-  @JS('JSON.stringify')
+  @JS('stringify')
   external static JSString _stringify(JSObject value);
 
-  @JS('JSON.parse')
+  @JS('parse')
   external static JSAny? _parse(JSString text);
 }
 
 @JS('Number')
 extension type _Number._(JSObject _) implements JSObject {
-  @JS('Number.isInteger')
+  @JS('isInteger')
   external static bool _isInteger(JSAny value);
 }
 
@@ -173,8 +174,8 @@ JSObject _writeToRawJs(FieldSet fs) {
   }
   final unknownJsonData = fs.unknownJsonData;
   if (unknownJsonData != null) {
-    unknownJsonData.forEach((key, value) {
-      result.setProperty(key.toJS, value);
+    unknownJsonData.forEach((String key, Object? value) {
+      result.setProperty(key.toJS, value.jsify());
     });
   }
   return result;
@@ -215,7 +216,8 @@ void _mergeFromRawJsMap(
     if (fi == null) {
       fi = registry?.getExtension(fs.messageName, int.parse(key));
       if (fi == null) {
-        (fs.unknownJsonData ??= {})[key] = json.getProperty<JSAny>(jsKey);
+        (fs.unknownJsonData ??= {})[key] =
+            json.getProperty<JSAny>(jsKey).dartify();
         continue;
       }
     }
@@ -389,7 +391,7 @@ Object? _convertRawJsValue(
       // Allow quoted values, although we don't emit them.
       if (value.isA<JSNumber>()) {
         final jsNum = value._as<JSNumber>();
-        return _Number._isInteger(jsNum) ? jsNum.toDartInt : jsNum.toDartDouble;
+        return jsNum.toDartDouble;
       } else if (value.isA<JSString>()) {
         return double.parse(value._as<JSString>().toDart);
       }

@@ -11,16 +11,35 @@ part of '../protoc.dart';
 class OneofEnumGenerator {
   static void generate(
     IndentingWriter out,
-    String classname,
+    OneofNames oneof,
     List<ProtobufField> fields,
+    List<int> parentPath,
   ) {
-    out.addBlock('enum $classname {', '}\n', () {
-      for (final field in fields) {
-        final name = oneofEnumMemberName(field.memberNames!.fieldName);
-        out.println('$name, ');
-      }
-      out.println('notSet');
-    });
+    final enumName = oneof.oneofEnumName;
+    out.addAnnotatedBlock(
+      'enum $enumName {',
+      '}\n',
+      [
+        NamedLocation(
+          name: enumName,
+          fieldPathSegment: Paths.buildOneofPath(parentPath, oneof),
+          start: 'enum '.length,
+        ),
+      ],
+      () {
+        for (final field in fields) {
+          final name = oneofEnumMemberName(field.memberNames!.fieldName);
+          out.printlnAnnotated('$name, ', [
+            NamedLocation(
+              name: name,
+              fieldPathSegment: Paths.buildFieldPath(parentPath, field),
+              start: 0,
+            ),
+          ]);
+        }
+        out.println('notSet');
+      },
+    );
   }
 }
 
@@ -55,7 +74,10 @@ class MessageGenerator extends ProtobufContainer {
   PbMixin? mixin;
 
   @override
-  final ProtobufContainer? parent;
+  final ProtobufContainer parent;
+
+  @override
+  final FeatureSet features;
 
   final DescriptorProto _descriptor;
   final List<EnumGenerator> _enumGenerators = <EnumGenerator>[];
@@ -66,15 +88,14 @@ class MessageGenerator extends ProtobufContainer {
   /// by the index in the containing types's oneof_decl list.
   /// Only contains the 'real' oneofs.
   final List<List<ProtobufField>> _oneofFields;
+  final List<FeatureSet> _oneofFeatures;
   late List<OneofNames> _oneofNames;
 
-  final List<int> _fieldPathSegment;
-
   @override
-  late final List<int> fieldPath = [...parent!.fieldPath, ..._fieldPathSegment];
+  final List<int> fieldPath;
 
   // populated by resolve()
-  late List<ProtobufField> _fieldList;
+  late List<ProtobufField> fieldList;
   bool _resolved = false;
 
   Set<String> _usedTopLevelNames;
@@ -87,25 +108,27 @@ class MessageGenerator extends ProtobufContainer {
     Map<String, PbMixin> declaredMixins,
     PbMixin? defaultMixin,
     this._usedTopLevelNames,
-    int repeatedFieldIndex,
-    int fieldIdTag,
+    this.fieldPath,
     this.useNullable,
   ) : _descriptor = descriptor,
-      _fieldPathSegment = [fieldIdTag, repeatedFieldIndex],
       classname = messageOrEnumClassName(
         descriptor.name,
         _usedTopLevelNames,
-        parent: parent?.classname ?? '',
+        parent: parent.classname ?? '',
       ),
-      assert(parent != null),
       fullName =
-          parent!.fullName == ''
+          parent.fullName == ''
               ? descriptor.name
               : '${parent.fullName}.${descriptor.name}',
       _oneofFields = List.generate(
         countRealOneofs(descriptor),
         (int index) => [],
-      ) {
+      ),
+      _oneofFeatures = List.generate(
+        countRealOneofs(descriptor),
+        (int index) => FeatureSet(),
+      ),
+      features = resolveFeatures(parent.features, descriptor.options.features) {
     mixin = _getMixin(declaredMixins, defaultMixin);
     for (var i = 0; i < _descriptor.enumType.length; i++) {
       final e = _descriptor.enumType[i];
@@ -127,6 +150,13 @@ class MessageGenerator extends ProtobufContainer {
       );
     }
 
+    for (var oneof = 0; oneof < _oneofFeatures.length; oneof++) {
+      _oneofFeatures[oneof] = resolveFeatures(
+        features,
+        descriptor.oneofDecl[oneof].options.features,
+      );
+    }
+
     // Extensions within messages won't create top-level classes and don't need
     // to check against / be added to top-level reserved names.
     final usedExtensionNames = {...forbiddenExtensionNames};
@@ -137,15 +167,6 @@ class MessageGenerator extends ProtobufContainer {
       );
     }
   }
-
-  /// Tag of `FileDescriptorProto.message_type`.
-  static const _topLevelMessageTag = 4;
-
-  /// Tag of `DescriptorProto.nested_type`.
-  static const _nestedMessageTag = 3;
-
-  /// Tag of `DescriptorProto.field`.
-  static const _messageFieldTag = 2;
 
   MessageGenerator.topLevel(
     DescriptorProto descriptor,
@@ -161,8 +182,7 @@ class MessageGenerator extends ProtobufContainer {
         declaredMixins,
         defaultMixin,
         usedNames,
-        repeatedFieldIndex,
-        _topLevelMessageTag,
+        Paths.buildTopLevelMessagePath(parent.fieldPath, repeatedFieldIndex),
         useNullable,
       );
 
@@ -180,17 +200,16 @@ class MessageGenerator extends ProtobufContainer {
         declaredMixins,
         defaultMixin,
         usedNames,
-        repeatedFieldIndex,
-        _nestedMessageTag,
+        Paths.buildNestedMessagePath(parent.fieldPath, repeatedFieldIndex),
         useNullable,
       );
 
   @override
-  String get package => parent!.package;
+  String get package => parent.package;
 
   /// The generator of the .pb.dart file that will declare this type.
   @override
-  FileGenerator get fileGen => parent!.fileGen!;
+  FileGenerator get fileGen => parent.fileGen!;
 
   /// Throws an exception if [resolve] hasn't been called yet.
   void checkResolved() {
@@ -207,7 +226,7 @@ class MessageGenerator extends ProtobufContainer {
     if (context.protoFileUri == fileGen.protoFileUri) {
       return name;
     }
-    return '${importPrefix(context: context)}.$name';
+    return '${context.importPrefix(this)}.$name';
   }
 
   /// Adds all mixins used in this message and any submessages.
@@ -242,16 +261,25 @@ class MessageGenerator extends ProtobufContainer {
       classname,
       _usedTopLevelNames,
       reserved: reserved,
+      lowercaseGroupNames: false,
     );
 
-    _fieldList = <ProtobufField>[];
+    fieldList = <ProtobufField>[];
     for (final names in members.fieldNames) {
-      final field = ProtobufField.message(names, this, ctx);
-      if (field.descriptor.hasOneofIndex() &&
-          !field.descriptor.proto3Optional) {
+      final descriptor = names.descriptor;
+      ProtobufField field;
+      if (descriptor.hasOneofIndex() && !descriptor.proto3Optional) {
+        field = ProtobufField.message(
+          names,
+          this,
+          _oneofFeatures[descriptor.oneofIndex],
+          ctx,
+        );
         _oneofFields[field.descriptor.oneofIndex].add(field);
+      } else {
+        field = ProtobufField.message(names, this, features, ctx);
       }
-      _fieldList.add(field);
+      fieldList.add(field);
     }
     _oneofNames = members.oneofNames;
 
@@ -265,7 +293,7 @@ class MessageGenerator extends ProtobufContainer {
 
   bool get needsFixnumImport {
     checkResolved();
-    for (final field in _fieldList) {
+    for (final field in fieldList) {
       if (field.needsFixnumImport) return true;
     }
     for (final m in _messageGenerators) {
@@ -286,7 +314,7 @@ class MessageGenerator extends ProtobufContainer {
     Set<FileGenerator> enumImports,
   ) {
     checkResolved();
-    for (final field in _fieldList) {
+    for (final field in fieldList) {
       final typeGen = field.baseType.generator;
       if (typeGen is EnumGenerator) {
         enumImports.add(typeGen.fileGen!);
@@ -338,8 +366,9 @@ class MessageGenerator extends ProtobufContainer {
     for (final oneof in _oneofNames) {
       OneofEnumGenerator.generate(
         out,
-        oneof.oneofEnumName,
+        oneof,
         _oneofFields[oneof.index],
+        fieldPath,
       );
     }
 
@@ -364,9 +393,8 @@ class MessageGenerator extends ProtobufContainer {
     final packageClause =
         package == '' ? '' : ', package: $conditionalPackageName';
     final proto3JsonClause =
-        (mixin?.hasProto3JsonHelpers ?? false)
-            ? ', toProto3Json: $mixinImportPrefix.${mixin!.name}.toProto3JsonHelper, '
-                'fromProto3Json: $mixinImportPrefix.${mixin!.name}.fromProto3JsonHelper'
+        (mixin?.wellKnownType != null)
+            ? ', wellKnownType: $mixinImportPrefix.WellKnownType.${mixin!.wellKnownType}'
             : '';
 
     final String extendedClass;
@@ -460,7 +488,7 @@ class MessageGenerator extends ProtobufContainer {
               out.println('..oo($oneof, $tags)');
             }
 
-            for (final field in _fieldList) {
+            for (final field in fieldList) {
               field.generateBuilderInfoCall(out, package);
             }
 
@@ -482,9 +510,7 @@ class MessageGenerator extends ProtobufContainer {
           '@$coreImportPrefix.Deprecated('
           "'See https://github.com/google/protobuf.dart/issues/998.')",
         );
-        out.println(
-          '$classname clone() => $classname()..mergeFromMessage(this);',
-        );
+        out.println('$classname clone() => deepCopy();');
         out.println(
           '@$coreImportPrefix.Deprecated('
           "'See https://github.com/google/protobuf.dart/issues/998.')",
@@ -506,10 +532,6 @@ class MessageGenerator extends ProtobufContainer {
         out.println('@$coreImportPrefix.override');
         out.println('$classname createEmptyInstance() => create();');
 
-        out.println(
-          'static $protobufImportPrefix.PbList<$classname> createRepeated() =>'
-          ' $protobufImportPrefix.PbList<$classname>();',
-        );
         out.println("@$coreImportPrefix.pragma('dart2js:noInline')");
         out.println(
           'static $classname getDefault() =>'
@@ -527,9 +549,9 @@ class MessageGenerator extends ProtobufContainer {
   }
 
   void _generateFactory(IndentingWriter out) {
-    if (!fileGen.options.disableConstructorArgs && _fieldList.isNotEmpty) {
+    if (!fileGen.options.disableConstructorArgs && fieldList.isNotEmpty) {
       out.println('factory $classname({');
-      for (final field in _fieldList) {
+      for (final field in fieldList) {
         _emitDeprecatedIf(field.isDeprecated, out);
         if (field.isRepeated && !field.isMapField) {
           out.println(
@@ -550,14 +572,14 @@ class MessageGenerator extends ProtobufContainer {
       }
       out.print('}) ');
 
-      final names = _fieldList.map((f) => f.memberNames!.fieldName).toSet();
+      final names = fieldList.map((f) => f.memberNames!.fieldName).toSet();
       var result = 'result';
       if (names.contains(result)) {
         result += r'$';
       }
       out.addBlock('{', '}', () {
         out.println('final $result = create();');
-        for (final field in _fieldList) {
+        for (final field in fieldList) {
           out.print('if (${field.memberNames!.fieldName} != null) ');
           if (field.isRepeated && !field.isMapField) {
             out.println(
@@ -608,7 +630,7 @@ class MessageGenerator extends ProtobufContainer {
       return true;
     }
 
-    for (final field in type._fieldList) {
+    for (final field in type.fieldList) {
       if (field.isRequired) {
         return true;
       }
@@ -627,23 +649,45 @@ class MessageGenerator extends ProtobufContainer {
       generateOneofAccessors(out, oneof);
     }
 
-    for (final field in _fieldList) {
+    for (final field in fieldList) {
       out.println();
-      final memberFieldPath = List<int>.from(fieldPath)
-        ..addAll([_messageFieldTag, field.sourcePosition!]);
-      generateFieldAccessorsMutators(field, out, memberFieldPath);
+      generateFieldAccessorsMutators(
+        field,
+        out,
+        Paths.buildFieldPath(fieldPath, field),
+      );
     }
   }
 
   void generateOneofAccessors(IndentingWriter out, OneofNames oneof) {
     out.println();
-    out.println(
+    for (final field in _oneofFields[oneof.index]) {
+      _emitIndexAnnotation(field.number, out);
+    }
+    out.printlnAnnotated(
       '${oneof.oneofEnumName} ${oneof.whichOneofMethodName}() '
       '=> ${oneof.byTagMapName}[\$_whichOneof(${oneof.index})]!;',
+      [
+        NamedLocation(
+          name: oneof.whichOneofMethodName,
+          fieldPathSegment: Paths.buildOneofPath(fieldPath, oneof),
+          start: '${oneof.oneofEnumName} '.length,
+        ),
+      ],
     );
-    out.println(
+    for (final field in _oneofFields[oneof.index]) {
+      _emitIndexAnnotation(field.number, out);
+    }
+    out.printlnAnnotated(
       'void ${oneof.clearMethodName}() '
       '=> \$_clearField(\$_whichOneof(${oneof.index}));',
+      [
+        NamedLocation(
+          name: oneof.clearMethodName,
+          fieldPathSegment: Paths.buildOneofPath(fieldPath, oneof),
+          start: 'void '.length,
+        ),
+      ],
     );
   }
 
@@ -934,7 +978,7 @@ class MessageGenerator extends ProtobufContainer {
     if (name.isEmpty) return null; // don't use any mixins (override default)
     final mixin = declaredMixins[name] ?? findMixin(name);
     if (mixin == null) {
-      throw '${_descriptor.name} in ${parent!.fileGen!.descriptor.name}: mixin "$name" not found';
+      throw '${_descriptor.name} in ${parent.fileGen!.descriptor.name}: mixin "$name" not found';
     }
     return mixin;
   }

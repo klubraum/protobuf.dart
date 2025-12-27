@@ -40,7 +40,7 @@ class FieldSet {
   UnknownFieldSet? _unknownFields;
 
   /// Contains unknown data for messages deserialized from json.
-  Map<String, dynamic>? _unknownJsonData;
+  Map<String, Object?>? _unknownJsonData;
 
   /// Encodes whether `this` has been frozen, and if so, also memoizes the
   /// hash code.
@@ -107,14 +107,13 @@ class FieldSet {
   Iterable<FieldInfo> get _infosSortedByTag => _meta.sortedByTag;
 
   ExtensionFieldSet _ensureExtensions() =>
-      _extensions ??= ExtensionFieldSet(this);
+      _extensions ??= ExtensionFieldSet(this, readOnly: _isReadOnly);
 
   UnknownFieldSet _ensureUnknownFields() {
     if (_unknownFields == null) {
       if (_isReadOnly) return UnknownFieldSet.emptyUnknownFieldSet;
       _unknownFields = UnknownFieldSet();
     }
-    _unknownJsonData = null;
     return _unknownFields!;
   }
 
@@ -437,7 +436,7 @@ class FieldSet {
     assert(fi.isMapField);
 
     if (_isReadOnly) {
-      return PbMap<K, V>.unmodifiable(fi.keyFieldType, fi.valueFieldType);
+      return newUnmodifiablePbMap<K, V>(fi.keyFieldType, fi.valueFieldType);
     }
 
     final map = fi._createMapField();
@@ -566,8 +565,10 @@ class FieldSet {
     if (_unknownFields != null) {
       _unknownFields!.clear();
     }
+    _unknownJsonData = null;
     if (_values.isNotEmpty) _values.fillRange(0, _values.length, null);
     _extensions?._clearValues();
+    _oneofCases?.clear();
   }
 
   bool _equals(FieldSet o) {
@@ -599,7 +600,17 @@ class FieldSet {
       if (_unknownFields != o._unknownFields) return false;
     }
 
-    // Ignore _unknownJsonData to preserve existing equality behavior.
+    if (_unknownJsonData != null || o._unknownJsonData != null) {
+      if ((_unknownJsonData == null) != (o._unknownJsonData == null)) {
+        return false;
+      }
+      if (!DeepCollectionEquality().equals(
+        _unknownJsonData,
+        o._unknownJsonData,
+      )) {
+        return false;
+      }
+    }
 
     return true;
   }
@@ -667,7 +678,12 @@ class FieldSet {
     // Hash with unknown fields.
     hash = HashUtils.combine(hash, _unknownFields?.hashCode ?? 0);
 
-    // Ignore _unknownJsonData to preserve existing hashing behavior.
+    if (_unknownJsonData != null) {
+      hash = HashUtils.combine(
+        hash,
+        DeepCollectionEquality().hash(_unknownJsonData),
+      );
+    }
 
     if (_isReadOnly) {
       _frozenState = hash;
@@ -768,6 +784,100 @@ class FieldSet {
     final unknownJsonData = _unknownJsonData;
     if (unknownJsonData != null) {
       out.write(unknownJsonData.toString());
+    }
+  }
+
+  /// Writes the text proto string representation of the message.
+  /// Spec: https://protobuf.dev/reference/protobuf/textformat-spec/
+  void writeTextFormat(StringSink out) {
+    _writeTextFormat(out, 0);
+  }
+
+  void _writeTextFormat(StringSink out, int initialIndentLevel) {
+    void writeIndent(int indentLevel) {
+      for (var i = 0; i < indentLevel; i++) {
+        out.writeCharCode(32);
+        out.writeCharCode(32);
+      }
+    }
+
+    void renderValue(String key, dynamic value, int indentLevel) {
+      writeIndent(indentLevel);
+      if (value is GeneratedMessage) {
+        out.write('$key {\n');
+        value._fieldSet._writeTextFormat(out, indentLevel + 1);
+        writeIndent(indentLevel);
+        out.write('}\n');
+      } else if (value is MapEntry) {
+        out.write('$key {\n');
+        renderValue('key', value.key, indentLevel + 1);
+        renderValue('value', value.value, indentLevel + 1);
+        writeIndent(indentLevel);
+        out.write('}\n');
+      } else if (value is String) {
+        out.write('$key: "${escapeString(value)}"\n');
+      } else if (value is Map) {
+        out.write('$key {\n');
+        for (final entry in value.entries) {
+          renderValue(entry.key, entry.value, indentLevel + 1);
+        }
+        writeIndent(indentLevel);
+        out.write('}\n');
+        // Bytes are represented as a List<int> in Dart protobuf.
+      } else if (value is List<int>) {
+        out.write('$key: "');
+        escapeBytes(value, out);
+        out.write('"\n');
+      } else {
+        // Writes the primitive value as a string.
+        out.write('$key: $value\n');
+      }
+    }
+
+    void writeFieldValue(String name, dynamic fieldValue) {
+      if (fieldValue is PbList) {
+        for (final value in fieldValue) {
+          renderValue(name, value, initialIndentLevel);
+        }
+      } else if (fieldValue is PbMap) {
+        for (final entry in fieldValue.entries) {
+          renderValue(name, entry, initialIndentLevel);
+        }
+      } else {
+        renderValue(name, fieldValue, initialIndentLevel);
+      }
+    }
+
+    for (final fi in _infosSortedByTag) {
+      if (_hasField(fi.tagNumber)) {
+        writeFieldValue(
+          fi.name == '' ? fi.tagNumber.toString() : fi.protoName,
+          _values[fi.index!],
+        );
+      }
+    }
+
+    final extensions = _extensions;
+    if (extensions != null) {
+      extensions._info.keys.toList()
+        ..sort()
+        ..forEach((int tagNumber) {
+          if (_hasField(tagNumber)) {
+            writeFieldValue(
+              '[${extensions._info[tagNumber]!.name}]',
+              extensions._values[tagNumber],
+            );
+          }
+        });
+    }
+
+    _unknownFields?.writeTextFormat(out, initialIndentLevel);
+
+    final unknownJsonData = _unknownJsonData;
+    if (unknownJsonData != null) {
+      for (final entry in unknownJsonData.entries) {
+        renderValue(entry.key, entry.value, initialIndentLevel);
+      }
     }
   }
 
@@ -976,6 +1086,88 @@ class FieldSet {
 
     _oneofCases?.addAll(original._oneofCases!);
   }
+
+  // This assumes that [this] is fresh, i.e. no extensions, no values set.
+  //
+  // The reason why this updates [this] instead of returning a new [FieldSet] is
+  // that to start cloning we need to create an empty instance via
+  // `createEmptyInstance`, which already creates an empty [FieldSet], which we
+  // reuse here.
+  void _deepCopyFrom(FieldSet original) {
+    final info = _meta;
+
+    assert(_values.length == original._values.length);
+
+    // memcpy the original's values to avoid redundant bounds checks below by
+    // copying scalar fields one by one.
+    _values.setAll(0, original._values);
+
+    for (var index = 0; index < info.byIndex.length; index++) {
+      final fieldInfo = info.byIndex[index];
+      if (fieldInfo.isMapField) {
+        final PbMap? originalMap = original._values[index];
+        if (originalMap == null) continue;
+        _values[index] = originalMap.deepCopy();
+      } else if (fieldInfo.isRepeated) {
+        final PbList? originalList = original._values[index];
+        if (originalList == null) continue;
+        _values[index] = originalList.deepCopy();
+      } else if (fieldInfo.isGroupOrMessage) {
+        final GeneratedMessage? message = original._values[index];
+        _values[index] = message?.deepCopy();
+      }
+
+      // Scalar fields are already copied above with `setAll`.
+    }
+
+    assert(_extensions == null);
+    final originalExtensions = original._extensions;
+    if (originalExtensions != null) {
+      _extensions = originalExtensions._deepCopy(this);
+    }
+
+    assert(_unknownFields == null);
+    final originalUnknownFields = original._unknownFields;
+    if (originalUnknownFields != null) {
+      _unknownFields = originalUnknownFields._deepCopy();
+    }
+
+    assert(_unknownJsonData == null);
+    final originalUnknownJsonData = original._unknownJsonData;
+    if (originalUnknownJsonData != null) {
+      _unknownJsonData = Map.from(originalUnknownJsonData);
+    }
+
+    assert(_oneofCases == null || _oneofCases.isEmpty);
+    final originalOneofCases = original._oneofCases;
+    if (originalOneofCases != null) {
+      _oneofCases!.addAll(originalOneofCases);
+    }
+  }
+
+  bool hasExtension(Extension extension) =>
+      _extensions?._getFieldOrNull(extension) != null;
+
+  dynamic getExtension(Extension extension) =>
+      _ensureExtensions()._getFieldOrDefault(extension);
+
+  void setExtension(Extension extension, Object value) =>
+      _ensureExtensions()._setFieldAndInfo(extension, value);
+
+  void addExtension(Extension extension, Object? value) {
+    _ensureWritable();
+    if (!extension.isRepeated) {
+      throw ArgumentError(
+        'Cannot add to a non-repeated field (use setExtension())',
+      );
+    }
+    _ensureExtensions()._ensureRepeatedField(extension).add(value);
+  }
+
+  void clearExtension(Extension extension) {
+    _ensureWritable();
+    _extensions?._clearFieldAndInfo(extension);
+  }
 }
 
 extension FieldSetInternalExtension on FieldSet {
@@ -984,7 +1176,7 @@ extension FieldSetInternalExtension on FieldSet {
   List get values => _values;
   ExtensionFieldSet? get extensions => _extensions;
   UnknownFieldSet? get unknownFields => _unknownFields;
-  Map<String, dynamic>? get unknownJsonData => _unknownJsonData;
+  Map<String, Object?>? get unknownJsonData => _unknownJsonData;
   set unknownJsonData(Map<String, dynamic>? value) => _unknownJsonData = value;
   BuilderInfo get meta => _meta;
   GeneratedMessage? get message => _message;

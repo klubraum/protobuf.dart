@@ -8,7 +8,7 @@
 // ignore_for_file: constant_identifier_names
 // ignore_for_file: curly_braces_in_flow_control_structures
 // ignore_for_file: deprecated_member_use_from_same_package, library_prefixes
-// ignore_for_file: non_constant_identifier_names
+// ignore_for_file: non_constant_identifier_names, prefer_relative_imports
 
 import 'dart:core' as $core;
 
@@ -398,13 +398,12 @@ class RoutingRule extends $pb.GeneratedMessage {
       _omitMessageNames ? '' : 'RoutingRule',
       package: const $pb.PackageName(_omitMessageNames ? '' : 'google.api'),
       createEmptyInstance: create)
-    ..pc<RoutingParameter>(
-        2, _omitFieldNames ? '' : 'routingParameters', $pb.PbFieldType.PM,
+    ..pPM<RoutingParameter>(2, _omitFieldNames ? '' : 'routingParameters',
         subBuilder: RoutingParameter.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
-  RoutingRule clone() => RoutingRule()..mergeFromMessage(this);
+  RoutingRule clone() => deepCopy();
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
   RoutingRule copyWith(void Function(RoutingRule) updates) =>
       super.copyWith((message) => updates(message as RoutingRule))
@@ -417,7 +416,6 @@ class RoutingRule extends $pb.GeneratedMessage {
   static RoutingRule create() => RoutingRule._();
   @$core.override
   RoutingRule createEmptyInstance() => create();
-  static $pb.PbList<RoutingRule> createRepeated() => $pb.PbList<RoutingRule>();
   @$core.pragma('dart2js:noInline')
   static RoutingRule getDefault() => _defaultInstance ??=
       $pb.GeneratedMessage.$_defaultFor<RoutingRule>(create);
@@ -463,7 +461,7 @@ class RoutingParameter extends $pb.GeneratedMessage {
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
-  RoutingParameter clone() => RoutingParameter()..mergeFromMessage(this);
+  RoutingParameter clone() => deepCopy();
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
   RoutingParameter copyWith(void Function(RoutingParameter) updates) =>
       super.copyWith((message) => updates(message as RoutingParameter))
@@ -476,8 +474,6 @@ class RoutingParameter extends $pb.GeneratedMessage {
   static RoutingParameter create() => RoutingParameter._();
   @$core.override
   RoutingParameter createEmptyInstance() => create();
-  static $pb.PbList<RoutingParameter> createRepeated() =>
-      $pb.PbList<RoutingParameter>();
   @$core.pragma('dart2js:noInline')
   static RoutingParameter getDefault() => _defaultInstance ??=
       $pb.GeneratedMessage.$_defaultFor<RoutingParameter>(create);

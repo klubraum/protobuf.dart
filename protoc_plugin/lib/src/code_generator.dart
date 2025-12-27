@@ -10,18 +10,21 @@ import 'package:fixnum/fixnum.dart';
 import 'package:protobuf/protobuf.dart';
 
 import '../names.dart' show lowerCaseFirstLetter;
-import '../protoc.dart' show FileGenerator;
+import '../protoc.dart'
+    show
+        FileGenerator,
+        pluginFeatureSetDefaults,
+        pluginMinSupportedEdition,
+        pluginMaxSupportedEdition;
 import 'gen/dart_options.pb.dart';
 import 'gen/google/api/client.pb.dart';
 import 'gen/google/protobuf/compiler/plugin.pb.dart';
+import 'gen/google/protobuf/descriptor.pb.dart';
 import 'linker.dart';
 import 'options.dart';
 import 'output_config.dart';
 
 abstract class ProtobufContainer {
-  // A map of proto file paths to import prefix aliases.
-  final Map<String, String> _prefixes = {};
-
   String get package;
   String? get classname;
   String get fullName;
@@ -42,14 +45,6 @@ abstract class ProtobufContainer {
   String get binaryDescriptorName =>
       '${lowerCaseFirstLetter(classname!)}Descriptor';
 
-  String importPrefix({required FileGenerator context}) {
-    final protoFilePath = fileGen!.protoFileUri.toString();
-    return context._calculateImportPrefix(protoFilePath);
-  }
-
-  String _calculateImportPrefix(String protoImportPath) =>
-      _prefixes.putIfAbsent(protoImportPath, () => '\$${_prefixes.length}');
-
   /// The generator of the .pb.dart file defining this entity.
   ///
   /// (Represents the .pb.dart file that we need to import in order to use it.)
@@ -58,12 +53,11 @@ abstract class ProtobufContainer {
   // The generator containing this entity.
   ProtobufContainer? get parent;
 
+  FeatureSet get features;
+
   /// The top-level parent of this entity, or itself if it is a top-level
   /// entity.
   ProtobufContainer? get toplevelParent {
-    if (parent == null) {
-      return null;
-    }
     if (parent is FileGenerator) {
       return this;
     }
@@ -79,15 +73,15 @@ class CodeGenerator {
 
   /// Runs the code generator. The optional [optionParsers] can be used to
   /// change how command line options are parsed (see [parseGenerationOptions]
-  /// for details), and [config] can be used to override where
-  /// generated files are created and how imports between generated files are
-  /// constructed (see [OutputConfiguration] for details).
+  /// for details), and [config] can be used to override where generated files
+  /// are created and how imports between generated files are constructed (see
+  /// [OutputConfiguration] for details).
   Future<void> generate({
     Map<String, SingleOptionParser>? optionParsers,
     OutputConfiguration config = const DefaultOutputConfiguration(),
   }) async {
+    final editionDefaults = pluginFeatureSetDefaults;
     final extensions = ExtensionRegistry();
-
     Dart_options.registerAllExtensions(extensions);
     Client.registerAllExtensions(extensions);
 
@@ -118,7 +112,7 @@ class CodeGenerator {
     // (We may import it even if we don't generate the .pb.dart file.)
     final generators = <FileGenerator>[];
     for (final file in request.protoFile) {
-      generators.add(FileGenerator(file, options));
+      generators.add(FileGenerator(editionDefaults, file, options));
     }
 
     // Collect field types and importable files.
@@ -131,9 +125,12 @@ class CodeGenerator {
         response.file.addAll(gen.generateFiles(config));
       }
     }
-    response.supportedFeatures = Int64(
-      CodeGeneratorResponse_Feature.FEATURE_PROTO3_OPTIONAL.value,
-    );
+    response.supportedFeatures =
+        Int64(CodeGeneratorResponse_Feature.FEATURE_PROTO3_OPTIONAL.value) |
+        Int64(CodeGeneratorResponse_Feature.FEATURE_SUPPORTS_EDITIONS.value);
+    response.minimumEdition = pluginMinSupportedEdition.value;
+    response.maximumEdition = pluginMaxSupportedEdition.value;
+
     _streamOut.add(response.writeToBuffer());
   }
 }

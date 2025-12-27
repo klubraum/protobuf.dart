@@ -8,7 +8,7 @@
 // ignore_for_file: constant_identifier_names
 // ignore_for_file: curly_braces_in_flow_control_structures
 // ignore_for_file: deprecated_member_use_from_same_package, library_prefixes
-// ignore_for_file: non_constant_identifier_names
+// ignore_for_file: non_constant_identifier_names, prefer_relative_imports
 
 import 'dart:core' as $core;
 
@@ -32,12 +32,12 @@ class PhoneNumber extends $pb.GeneratedMessage {
       _omitMessageNames ? '' : 'PhoneNumber',
       createEmptyInstance: create)
     ..aQS(1, _omitFieldNames ? '' : 'number')
-    ..a<$core.int>(2, _omitFieldNames ? '' : 'type', $pb.PbFieldType.O3)
+    ..aI(2, _omitFieldNames ? '' : 'type')
     ..a<$core.String>(3, _omitFieldNames ? '' : 'name', $pb.PbFieldType.OS,
         defaultOrMaker: '\$');
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
-  PhoneNumber clone() => PhoneNumber()..mergeFromMessage(this);
+  PhoneNumber clone() => deepCopy();
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
   PhoneNumber copyWith(void Function(PhoneNumber) updates) =>
       super.copyWith((message) => updates(message as PhoneNumber))
@@ -50,7 +50,6 @@ class PhoneNumber extends $pb.GeneratedMessage {
   static PhoneNumber create() => PhoneNumber._();
   @$core.override
   PhoneNumber createEmptyInstance() => create();
-  static $pb.PbList<PhoneNumber> createRepeated() => $pb.PbList<PhoneNumber>();
   @$core.pragma('dart2js:noInline')
   static PhoneNumber getDefault() => _defaultInstance ??=
       $pb.GeneratedMessage.$_defaultFor<PhoneNumber>(create);

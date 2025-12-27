@@ -6,11 +6,17 @@ part of 'internal.dart';
 
 class ExtensionFieldSet {
   final FieldSet _parent;
-  final Map<int, Extension> _info = <int, Extension>{};
-  final Map<int, dynamic> _values = <int, dynamic>{};
-  bool _isReadOnly = false;
+  final Map<int, Extension> _info;
+  final Map<int, dynamic> _values;
+  bool _isReadOnly;
 
-  ExtensionFieldSet(this._parent);
+  ExtensionFieldSet(this._parent, {required bool readOnly})
+    : _info = <int, Extension>{},
+      _values = <int, dynamic>{},
+      _isReadOnly = readOnly;
+
+  ExtensionFieldSet._(this._parent, this._info, this._values)
+    : _isReadOnly = false;
 
   Extension? _getInfoOrNull(int tagNumber) => _info[tagNumber];
 
@@ -54,7 +60,7 @@ class ExtensionFieldSet {
     final value = _values[fi.tagNumber];
     if (value != null) return value;
     _checkNotInUnknown(fi);
-    if (_isReadOnly) return PbList<T>.unmodifiable();
+    if (_isReadOnly) return fi._createRepeatedField()..freeze();
     return _addInfoAndCreateList<T>(fi);
   }
 
@@ -117,7 +123,6 @@ class ExtensionFieldSet {
         ),
       );
     }
-    _ensureWritable();
     _validateInfo(fi);
     _parent._validateField(fi, value);
     _addInfoUnchecked(fi);
@@ -210,6 +215,34 @@ class ExtensionFieldSet {
         'use `ExtensionRegistry.reparseMessage`.',
       );
     }
+  }
+
+  ExtensionFieldSet _deepCopy(FieldSet parent) {
+    final newExtensionFieldSet = ExtensionFieldSet._(
+      parent,
+      Map.from(_info),
+      Map.from(_values),
+    );
+
+    final newValues = newExtensionFieldSet._values;
+
+    for (final entry in _values.entries) {
+      final tag = entry.key;
+      final value = entry.value;
+      final fieldInfo = _info[tag]!;
+      if (fieldInfo.isMapField) {
+        final PbMap? map = value;
+        newValues[tag] = map?.deepCopy();
+      } else if (fieldInfo.isRepeated) {
+        final PbList? list = value;
+        newValues[tag] = list?.deepCopy();
+      } else if (fieldInfo.isGroupOrMessage) {
+        final GeneratedMessage? message = value;
+        newValues[tag] = message?.deepCopy();
+      }
+    }
+
+    return newExtensionFieldSet;
   }
 }
 

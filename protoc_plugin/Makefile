@@ -3,20 +3,11 @@ PLUGIN_SRC = \
 	lib/**/*.dart
 
 OUTPUT_DIR=test/gen
-PLUGIN_NAME=protoc-gen-dart
+PLUGIN_NAME=protoc-gen-dart-debug
 PLUGIN_PATH=bin/$(PLUGIN_NAME)
 
 TEST_PROTO_LIST = \
 	_leading_underscores \
-	google/protobuf/any \
-	google/protobuf/api \
-	google/protobuf/duration \
-	google/protobuf/empty \
-	google/protobuf/field_mask \
-	google/protobuf/source_context \
-	google/protobuf/struct \
-	google/protobuf/timestamp \
-	google/protobuf/type \
 	google/protobuf/unittest_import \
 	google/protobuf/unittest_import_public \
 	google/protobuf/unittest_import_proto3 \
@@ -34,6 +25,7 @@ TEST_PROTO_LIST = \
 	entity \
 	enum_extension \
 	enum_name \
+	enum_test \
 	enums \
 	extend_unittest \
 	ExtensionEnumNameConflict \
@@ -41,6 +33,7 @@ TEST_PROTO_LIST = \
 	foo \
 	high_tagnumber \
 	import_clash \
+	import_option \
 	import_public \
 	json_name \
 	map_api \

@@ -8,7 +8,7 @@
 // ignore_for_file: constant_identifier_names
 // ignore_for_file: curly_braces_in_flow_control_structures
 // ignore_for_file: deprecated_member_use_from_same_package, library_prefixes
-// ignore_for_file: non_constant_identifier_names
+// ignore_for_file: non_constant_identifier_names, prefer_relative_imports
 
 import 'dart:core' as $core;
 
@@ -36,7 +36,7 @@ class Int64 extends $pb.GeneratedMessage {
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
-  Int64 clone() => Int64()..mergeFromMessage(this);
+  Int64 clone() => deepCopy();
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
   Int64 copyWith(void Function(Int64) updates) =>
       super.copyWith((message) => updates(message as Int64)) as Int64;
@@ -48,7 +48,6 @@ class Int64 extends $pb.GeneratedMessage {
   static Int64 create() => Int64._();
   @$core.override
   Int64 createEmptyInstance() => create();
-  static $pb.PbList<Int64> createRepeated() => $pb.PbList<Int64>();
   @$core.pragma('dart2js:noInline')
   static Int64 getDefault() =>
       _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<Int64>(create);

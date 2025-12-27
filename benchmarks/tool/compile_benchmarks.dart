@@ -215,7 +215,8 @@ List<String> wasmProcessArgs(String sourceFile) {
     'compile',
     'wasm',
     sourceFile,
-    '-O4',
+    '-O2',
+    '--no-strip-wasm',
     '-o',
     'out/$baseNameNoExt.wasm',
   ];

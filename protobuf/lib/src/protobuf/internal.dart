@@ -7,29 +7,35 @@
 /// [1]: https://developers.google.com/protocol-buffers
 library;
 
-import 'dart:collection' show ListBase, MapBase;
 import 'dart:convert' show Utf8Decoder, Utf8Encoder, base64Decode, base64Encode;
 import 'dart:math' as math;
 import 'dart:typed_data' show ByteData, Endian, Uint8List;
 
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:fixnum/fixnum.dart' show Int64;
 import 'package:meta/meta.dart' show UseResult;
 
 import 'consts.dart';
+import 'exceptions.dart';
 import 'json/json.dart' as json_lib;
 import 'json_parsing_context.dart';
+import 'mixins/well_known.dart';
+import 'pb_list.dart';
+import 'pb_map.dart';
 import 'permissive_compare.dart';
 import 'type_registry.dart';
 import 'utils.dart';
 
+export 'annotations.dart' show TagNumber, GrpcServiceName;
+export 'exceptions.dart' show InvalidProtocolBufferException;
+export 'pb_list.dart' show PbList;
+export 'pb_map.dart' show PbMap;
 export 'type_registry.dart' show TypeRegistry;
 
-part 'annotations.dart';
 part 'builder_info.dart';
 part 'coded_buffer.dart';
 part 'coded_buffer_reader.dart';
 part 'coded_buffer_writer.dart';
-part 'exceptions.dart';
 part 'extension.dart';
 part 'extension_field_set.dart';
 part 'extension_registry.dart';
@@ -40,8 +46,6 @@ part 'field_type.dart';
 part 'generated_message.dart';
 part 'generated_service.dart';
 part 'message_set.dart';
-part 'pb_list.dart';
-part 'pb_map.dart';
 part 'proto3_json.dart';
 part 'protobuf_enum.dart';
 part 'rpc_client.dart';
